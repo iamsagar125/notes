@@ -1,6 +1,6 @@
-# PRD: Local Granola — Privacy-First AI Meeting Notepad for macOS
+# PRD: Whispr AI — Privacy-First AI Meeting Notepad for macOS
 
-**Version**: 1.0
+**Version**: 1.1
 **Date**: February 18, 2026
 **Status**: Draft
 **Author**: Product & Engineering
@@ -11,15 +11,16 @@
 
 1. [Product Overview](#1-product-overview)
 2. [Core Feature: Bot-Free System Audio Capture](#2-core-feature-bot-free-system-audio-capture)
-3. [Core Feature: Local Speech-to-Text (Whisper.cpp)](#3-core-feature-local-speech-to-text-whispercpp)
-4. [Core Feature: AI-Enhanced Note-Taking (Ollama)](#4-core-feature-ai-enhanced-note-taking-ollama)
+3. [Core Feature: Pluggable Speech-to-Text](#3-core-feature-pluggable-speech-to-text)
+4. [Core Feature: Pluggable AI-Enhanced Note-Taking](#4-core-feature-pluggable-ai-enhanced-note-taking)
 5. [Core Feature: Meeting Chat — Ask Your Notes](#5-core-feature-meeting-chat--ask-your-notes)
 6. [Core Feature: Templates & Recipes](#6-core-feature-templates--recipes)
 7. [Core Feature: Note Organization & Search](#7-core-feature-note-organization--search)
 8. [Core Feature: Calendar Integration & Meeting Auto-Detection](#8-core-feature-calendar-integration--meeting-auto-detection)
-9. [System Architecture](#9-system-architecture)
-10. [Technical Requirements](#10-technical-requirements)
-11. [Known Limitations & Future Considerations](#11-known-limitations--future-considerations)
+9. [Core Feature: Settings & Preferences](#9-core-feature-settings--preferences)
+10. [System Architecture](#10-system-architecture)
+11. [Technical Requirements](#11-technical-requirements)
+12. [Known Limitations & Future Considerations](#12-known-limitations--future-considerations)
 
 ---
 
@@ -27,7 +28,7 @@
 
 ### 1.1 Vision
 
-Build a **fully local, privacy-by-architecture AI meeting notepad** for macOS — inspired by Granola — where zero data ever leaves the user's MacBook. All transcription runs through Whisper.cpp and all AI enhancement runs through Ollama. No cloud. No accounts. No subscriptions. Unlimited notes and recordings forever.
+Build a **fully local, privacy-by-architecture AI meeting notepad** for macOS — inspired by Granola — where zero data ever leaves the user's MacBook. Transcription and AI enhancement are **pluggable** — ship with Whisper.cpp and Ollama as defaults, but allow the user to swap in any compatible local STT engine or LLM backend. No cloud. No accounts. No subscriptions. No external integrations. Unlimited notes and recordings forever.
 
 ### 1.2 Problem Statement
 
@@ -38,7 +39,7 @@ Knowledge workers spend 31 hours per month in meetings (Atlassian). Existing AI 
 A single power user on macOS who:
 - Attends frequent video/audio meetings (Zoom, Google Meet, Teams, Slack, etc.)
 - Values absolute privacy — no meeting content should leave their machine
-- Already runs or is willing to run Ollama locally
+- Already runs or is willing to run a local LLM backend (Ollama, LM Studio, llama.cpp, etc.)
 - Wants unlimited, uncapped usage with no subscription
 - Is comfortable with a native macOS app and local model management
 
@@ -47,14 +48,15 @@ A single power user on macOS who:
 | Principle | Description |
 |---|---|
 | **Local-first** | Every byte of audio, transcript, and AI output stays on-device. No telemetry, no analytics, no phoning home. |
-| **Zero-config start** | First launch: grant mic + screen audio permissions, pick a Whisper model, confirm Ollama is running. Done. |
+| **Zero-config start** | First launch: grant mic + screen audio permissions, pick a STT engine + model, confirm AI backend is running. Done. |
+| **Pluggable backends** | STT and AI enhancement are abstracted behind provider protocols. Ship with Whisper.cpp and Ollama as defaults, but users can swap in any compatible engine without app changes. |
 | **Human-AI hybrid** | The user drives the notes; AI enhances them. User-typed content is always primary. AI additions are clearly distinguished. |
 | **Platform-agnostic capture** | Works with any meeting platform — Zoom, Meet, Teams, WebEx, Slack, Discord, FaceTime, phone calls — because it captures system audio, not app-specific hooks. |
 | **Invisible operation** | Lives in the menu bar. No meeting bot. No "recorder has joined." No awkward participant list entries. |
 
-### 1.5 Product Name (Working Title)
+### 1.5 Product Name
 
-**LocalNote** (working title — to be finalized)
+**Whispr AI**
 
 ---
 
@@ -106,13 +108,33 @@ Both streams are mixed into a single audio buffer for transcription. The user ca
 
 ---
 
-## 3. Core Feature: Local Speech-to-Text (Whisper.cpp)
+## 3. Core Feature: Pluggable Speech-to-Text
 
 ### 3.1 Overview
 
-All speech-to-text runs locally via [whisper.cpp](https://github.com/ggerganov/whisper.cpp) — a high-performance C/C++ port of OpenAI's Whisper model. No audio data is ever sent to any server.
+Speech-to-text is abstracted behind a **provider protocol**, allowing the user to choose any compatible local STT engine. The app ships with **Whisper.cpp** as the built-in default — no audio data is ever sent to any server.
 
-### 3.2 Model Options
+### 3.2 STT Provider Architecture
+
+```swift
+protocol STTProvider {
+    var id: String { get }
+    var displayName: String { get }
+    var availableModels: [STTModel] { get }
+
+    func transcribe(audioBuffer: AVAudioPCMBuffer) async throws -> [TranscriptSegment]
+    func startStreaming(audioStream: AsyncStream<AVAudioPCMBuffer>) -> AsyncStream<TranscriptSegment>
+    func isAvailable() async -> Bool
+}
+```
+
+Any STT engine that conforms to this protocol can be plugged in. The app discovers providers at launch and lists them in Settings.
+
+### 3.3 Built-in Provider: Whisper.cpp
+
+The default provider uses [whisper.cpp](https://github.com/ggerganov/whisper.cpp) — a high-performance C/C++ port of OpenAI's Whisper model, embedded directly in the app binary.
+
+**Model Options:**
 
 | Model | Size | RAM Required | Relative Speed | Best For |
 |---|---|---|---|---|
@@ -122,31 +144,52 @@ All speech-to-text runs locally via [whisper.cpp](https://github.com/ggerganov/w
 | `medium.en` | 1.5 GB | ~5 GB | Slow | High accuracy |
 | `large-v3` | 3.1 GB | ~10 GB | Slowest | Maximum accuracy, multilingual |
 
-The app ships with `base.en` as the default. Users can download additional models from within the app's settings. Models are stored in `~/Library/Application Support/LocalNote/models/whisper/`.
+Ships with `base.en` as the default. Users can download additional models from Settings. Models are stored in `~/Library/Application Support/WhisprAI/models/whisper/`.
 
-### 3.3 Transcription Modes
+### 3.4 Compatible Third-Party Providers
+
+Users can configure additional STT providers that run locally. The app supports any engine that exposes a local HTTP API or can be embedded as a library:
+
+| Provider | Type | How It Connects | Notes |
+|---|---|---|---|
+| **Whisper.cpp** (built-in) | Embedded C library | In-process, no network | Default. Ships with the app. |
+| **MLX Whisper** | Local HTTP API | `localhost` configurable port | Apple-optimized Whisper via MLX framework. Fast on Apple Silicon. |
+| **Faster Whisper** | Local HTTP API | `localhost` configurable port | CTranslate2-based, significantly faster than vanilla Whisper. |
+| **Vosk** | Embedded / HTTP API | In-process or `localhost` | Lightweight offline STT. Lower accuracy but very fast. |
+| **Custom** | Local HTTP API | User-configured `localhost:PORT` endpoint | Any engine exposing a compatible transcription endpoint. |
+
+**Third-party provider configuration** is done in Settings → Transcription → Provider. The user specifies:
+- Provider name
+- Endpoint URL (must be `localhost` / `127.0.0.1`)
+- API format (OpenAI-compatible `/v1/audio/transcriptions` or custom)
+- Model identifier
+
+### 3.5 Transcription Modes
 
 | Mode | Description | Use Case |
 |---|---|---|
 | **Real-time streaming** | Process audio in ~30-second chunks as the meeting progresses. Transcript appears live with ~5-10 second delay. | Default — user sees transcript during the meeting |
-| **Post-meeting batch** | Buffer all audio, then transcribe after the meeting ends. Higher accuracy since Whisper can process longer context. | Slower machines, or when user prefers speed during the call |
+| **Post-meeting batch** | Buffer all audio, then transcribe after the meeting ends. Higher accuracy since the engine can process longer context. | Slower machines, or when user prefers speed during the call |
 
 User selects their preferred mode in Settings. The app auto-recommends based on detected hardware (Apple Silicon generation, RAM).
 
-### 3.4 Functional Requirements
+### 3.6 Functional Requirements
 
 | ID | Requirement | Priority |
 |---|---|---|
-| ST-01 | Integrate whisper.cpp as a Swift package / embedded C library | P0 |
-| ST-02 | Support real-time streaming transcription with < 10 second latency | P0 |
-| ST-03 | Support post-meeting batch transcription | P0 |
-| ST-04 | Allow user to select Whisper model size in Settings | P0 |
-| ST-05 | Download and manage Whisper models locally (download progress, delete, switch) | P1 |
-| ST-06 | Display live transcript in the notepad window during the meeting | P0 |
-| ST-07 | Detect language automatically (for multilingual models) | P2 |
-| ST-08 | Leverage Apple Silicon Neural Engine / Metal GPU acceleration via whisper.cpp's Core ML backend | P1 |
-| ST-09 | Show estimated transcription accuracy and processing speed in the UI | P2 |
-| ST-10 | Allow re-transcription of saved audio files with a different model | P1 |
+| ST-01 | Define a `STTProvider` protocol that all speech-to-text engines conform to | P0 |
+| ST-02 | Ship Whisper.cpp as the built-in default provider (embedded C library) | P0 |
+| ST-03 | Support real-time streaming transcription with < 10 second latency | P0 |
+| ST-04 | Support post-meeting batch transcription | P0 |
+| ST-05 | Allow user to select STT provider and model in Settings | P0 |
+| ST-06 | Support adding third-party local STT providers via localhost HTTP API | P1 |
+| ST-07 | Download and manage Whisper models locally (download progress, delete, switch) | P1 |
+| ST-08 | Display live transcript in the notepad window during the meeting | P0 |
+| ST-09 | Detect language automatically (for multilingual models) | P2 |
+| ST-10 | Leverage Apple Silicon Neural Engine / Metal GPU acceleration via whisper.cpp's Core ML backend | P1 |
+| ST-11 | Show estimated transcription accuracy and processing speed in the UI | P2 |
+| ST-12 | Allow re-transcription of saved audio files with a different provider or model | P1 |
+| ST-13 | Validate that third-party provider endpoints are `localhost` only — reject external URLs | P0 |
 
 ### 3.5 Speaker Diarization
 
@@ -176,11 +219,13 @@ Segments are linked to timestamps, enabling clickable navigation from enhanced n
 
 ---
 
-## 4. Core Feature: AI-Enhanced Note-Taking (Ollama)
+## 4. Core Feature: Pluggable AI-Enhanced Note-Taking
 
 ### 4.1 Overview
 
-This is the core Granola-inspired workflow: the user types rough notes/keywords during the meeting, and after the meeting ends, the local Ollama LLM merges those notes with the full transcript to produce clean, structured, enhanced notes. The user's typed content is always treated as the primary signal — AI additions supplement, never replace.
+This is the core Granola-inspired workflow: the user types rough notes/keywords during the meeting, and after the meeting ends, a local LLM merges those notes with the full transcript to produce clean, structured, enhanced notes. The user's typed content is always treated as the primary signal — AI additions supplement, never replace.
+
+The AI backend is **pluggable** — ship with Ollama as the default, but support any local LLM server that exposes an OpenAI-compatible chat API on localhost.
 
 ### 4.2 How It Works
 
@@ -229,16 +274,52 @@ AFTER THE MEETING (AI Enhancement):
 └─────────────────────────────────────┘
 ```
 
-### 4.3 Ollama Integration
+### 4.3 AI Provider Architecture
+
+```swift
+protocol AIProvider {
+    var id: String { get }
+    var displayName: String { get }
+    var availableModels: [AIModel] { get }
+
+    func enhance(prompt: String, context: MeetingContext) async throws -> AsyncStream<String>
+    func chat(messages: [ChatMessage], context: MeetingContext) async throws -> AsyncStream<String>
+    func isAvailable() async -> Bool
+}
+```
+
+Any LLM backend that conforms to this protocol can be plugged in. In practice, any server exposing an **OpenAI-compatible `/v1/chat/completions` endpoint** on localhost works out of the box.
+
+### 4.4 Built-in Provider: Ollama
 
 | Aspect | Detail |
 |---|---|
 | **Connection** | HTTP API at `http://localhost:11434` (Ollama's default) |
 | **Recommended models** | `llama3.1:8b` (fast, good quality), `mistral:7b` (alternative), `llama3.1:70b` (best quality, needs 48GB+ RAM) |
-| **Fallback** | If Ollama is not running, the app shows a clear error with instructions to start it. Enhancement is skipped; raw transcript + user notes are preserved. |
+| **Fallback** | If the AI backend is not running, the app shows a clear error with instructions to start it. Enhancement is skipped; raw transcript + user notes are preserved. |
 | **Context window** | For long meetings, the transcript is chunked into sections that fit within the model's context window. User notes are included in every chunk as priority context. |
 
-### 4.4 Enhancement Prompt Strategy
+### 4.5 Compatible Third-Party AI Providers
+
+Users can swap in any local LLM server. The app connects to any endpoint serving an OpenAI-compatible chat completions API on localhost:
+
+| Provider | Default Endpoint | Notes |
+|---|---|---|
+| **Ollama** (built-in default) | `localhost:11434` | Native Ollama API + OpenAI-compatible mode. Ships as default. |
+| **LM Studio** | `localhost:1234` | Popular local LLM GUI. Serves OpenAI-compatible API. |
+| **llama.cpp server** | `localhost:8080` | Lightweight, CLI-based. `--api-key` optional. |
+| **Jan** | `localhost:1337` | Desktop LLM app with OpenAI-compatible API. |
+| **LocalAI** | `localhost:8080` | Drop-in OpenAI API replacement. Supports many model formats. |
+| **Custom** | User-configured | Any server on `localhost:PORT` with `/v1/chat/completions`. |
+
+**Configuration** in Settings → AI Enhancement → Provider:
+- Provider name (display label)
+- Endpoint URL (must be `localhost` / `127.0.0.1`)
+- Model identifier (e.g., `llama3.1:8b`, `mistral-7b-instruct`)
+- API key (optional, for servers that require one locally)
+- Context window size (auto-detected if possible, or user-specified)
+
+### 4.6 Enhancement Prompt Strategy
 
 The AI enhancement uses a structured prompt:
 
@@ -256,7 +337,7 @@ Your job:
 - Be concise. Don't repeat information. Don't editorialize.
 ```
 
-### 4.5 Visual Distinction
+### 4.7 Visual Distinction
 
 User-typed content and AI-generated content must be **visually distinct**:
 
@@ -268,21 +349,24 @@ User-typed content and AI-generated content must be **visually distinct**:
 
 The user can toggle AI additions on/off to see just their original notes.
 
-### 4.6 Functional Requirements
+### 4.8 Functional Requirements
 
 | ID | Requirement | Priority |
 |---|---|---|
-| AE-01 | Connect to local Ollama instance via HTTP API at localhost:11434 | P0 |
-| AE-02 | Send structured prompt combining user notes + transcript to Ollama for enhancement | P0 |
-| AE-03 | Stream AI response tokens in real-time (show enhancement being generated) | P1 |
-| AE-04 | Visually distinguish user notes (black/bold) from AI additions (gray/regular) | P0 |
-| AE-05 | Add clickable transcript links on each enhanced section | P1 |
-| AE-06 | Allow user to toggle AI additions on/off | P1 |
-| AE-07 | Allow user to select which Ollama model to use for enhancement | P0 |
-| AE-08 | Handle long transcripts by chunking with user notes as priority context | P1 |
-| AE-09 | Allow user to re-run enhancement with a different model or prompt | P1 |
-| AE-10 | Show clear error/instructions if Ollama is not running | P0 |
-| AE-11 | Allow user to manually edit enhanced notes after generation | P0 |
+| AE-01 | Define an `AIProvider` protocol that all AI backends conform to | P0 |
+| AE-02 | Ship Ollama as the built-in default AI provider | P0 |
+| AE-03 | Support any OpenAI-compatible `/v1/chat/completions` endpoint on localhost as an alternative provider | P1 |
+| AE-04 | Send structured prompt combining user notes + transcript to the active AI provider for enhancement | P0 |
+| AE-05 | Stream AI response tokens in real-time (show enhancement being generated) | P1 |
+| AE-06 | Visually distinguish user notes (black/bold) from AI additions (gray/regular) | P0 |
+| AE-07 | Add clickable transcript links on each enhanced section | P1 |
+| AE-08 | Allow user to toggle AI additions on/off | P1 |
+| AE-09 | Allow user to select which AI provider and model to use in Settings | P0 |
+| AE-10 | Handle long transcripts by chunking with user notes as priority context | P1 |
+| AE-11 | Allow user to re-run enhancement with a different provider, model, or prompt | P1 |
+| AE-12 | Show clear error/instructions if the active AI provider is not running | P0 |
+| AE-13 | Allow user to manually edit enhanced notes after generation | P0 |
+| AE-14 | Validate that AI provider endpoints are `localhost` only — reject external URLs | P0 |
 
 ---
 
@@ -290,7 +374,7 @@ The user can toggle AI additions on/off to see just their original notes.
 
 ### 5.1 Overview
 
-After a meeting (or even during), the user can **chat with their meeting** — asking natural language questions that are answered using the transcript and notes as context. Powered by Ollama running locally.
+After a meeting (or even during), the user can **chat with their meeting** — asking natural language questions that are answered using the transcript and notes as context. Powered by whatever local AI provider the user has configured.
 
 ### 5.2 Chat Modes
 
@@ -302,7 +386,7 @@ After a meeting (or even during), the user can **chat with their meeting** — a
 
 ### 5.3 Implementation
 
-Chat uses Ollama's `/api/chat` endpoint with the meeting context injected as system/context messages:
+Chat uses the active AI provider's chat endpoint with the meeting context injected as system/context messages:
 
 ```
 System: You are a helpful assistant with access to the following meeting transcript and notes.
@@ -329,7 +413,7 @@ After each meeting, the app auto-generates 3-4 contextual starter questions:
 - "Summarize the discussion about [detected topic]"
 - "Draft a follow-up email based on this meeting"
 
-These are generated by a quick Ollama call with the transcript summary.
+These are generated by a quick call to the active AI provider with the transcript summary.
 
 ### 5.5 Functional Requirements
 
@@ -339,9 +423,9 @@ These are generated by a quick Ollama call with the transcript summary.
 | MC-02 | In-meeting chat using transcript context up to current point | P1 |
 | MC-03 | Post-meeting chat with full transcript + notes as context | P0 |
 | MC-04 | Cross-meeting chat with multiple meetings selected as context | P2 |
-| MC-05 | Stream chat responses token-by-token from Ollama | P1 |
+| MC-05 | Stream chat responses token-by-token from the active AI provider | P1 |
 | MC-06 | Auto-generate suggested questions after each meeting | P1 |
-| MC-07 | Support common post-meeting tasks: "Draft follow-up email", "List action items", "Write a summary for Slack" | P0 |
+| MC-07 | Support common post-meeting tasks: "Draft follow-up email", "List action items", "Write a summary" | P0 |
 | MC-08 | Chat history persisted per meeting | P1 |
 
 ---
@@ -368,7 +452,7 @@ Templates define the structure and style of AI-enhanced notes. Each template is 
 | **Brainstorm** | Idea capture and organization | Ideas Generated → Themes → Top 3 Picks → Next Steps |
 | **Project Kickoff** | Project initiation format | Goals → Scope → Timeline → Roles → Risks → Action Items |
 
-**Custom Templates**: Users can create their own templates by writing a prompt instruction file. Stored in `~/Library/Application Support/LocalNote/templates/`.
+**Custom Templates**: Users can create their own templates by writing a prompt instruction file. Stored in `~/Library/Application Support/WhisprAI/templates/`.
 
 ### 6.3 Recipes
 
@@ -405,7 +489,7 @@ Focus on: ...
 Output format: ...
 ```
 
-Stored in `~/Library/Application Support/LocalNote/recipes/`.
+Stored in `~/Library/Application Support/WhisprAI/recipes/`.
 
 ### 6.4 Functional Requirements
 
@@ -432,11 +516,11 @@ All meeting notes, transcripts, and metadata are stored locally in a SQLite data
 
 | Data | Format | Location |
 |---|---|---|
-| **Database** | SQLite | `~/Library/Application Support/LocalNote/data/meetings.db` |
-| **Audio files** (optional) | M4A / WAV | `~/Library/Application Support/LocalNote/audio/` |
-| **Whisper models** | GGML | `~/Library/Application Support/LocalNote/models/whisper/` |
-| **Templates** | Markdown | `~/Library/Application Support/LocalNote/templates/` |
-| **Recipes** | Markdown | `~/Library/Application Support/LocalNote/recipes/` |
+| **Database** | SQLite | `~/Library/Application Support/WhisprAI/data/meetings.db` |
+| **Audio files** (optional) | M4A / WAV | `~/Library/Application Support/WhisprAI/audio/` |
+| **Whisper models** | GGML | `~/Library/Application Support/WhisprAI/models/whisper/` |
+| **Templates** | Markdown | `~/Library/Application Support/WhisprAI/templates/` |
+| **Recipes** | Markdown | `~/Library/Application Support/WhisprAI/recipes/` |
 | **App preferences** | UserDefaults / plist | Standard macOS preferences |
 
 ### 7.3 Data Model
@@ -480,7 +564,7 @@ Tag
 | **Tag filter** | SQL query | Filter meetings by one or more tags |
 | **Folder browsing** | Tree navigation | Hierarchical folder structure in the sidebar |
 | **Date range** | SQL query | Filter by date range, "this week", "last month", etc. |
-| **Semantic search** (future) | Local embeddings via Ollama | Find meetings by meaning, not just keywords. Uses Ollama's embedding models. |
+| **Semantic search** (future) | Local embeddings via AI provider | Find meetings by meaning, not just keywords. Uses the active AI provider's embedding models. |
 
 ### 7.5 Views
 
@@ -512,10 +596,12 @@ Tag
 
 ### 8.1 Overview
 
-The app optionally connects to Apple Calendar (via EventKit) and/or Google Calendar (via OAuth + Calendar API) to:
+The app optionally connects to **Apple Calendar** (via EventKit — fully on-device, no network) to:
 1. **Auto-detect** when a meeting is about to start and prompt the user
 2. **Auto-label** notes with meeting title, participants, and event metadata
 3. **Suggest the right template** based on meeting type
+
+No external calendar services are used. If the user syncs Google Calendar or Outlook to Apple Calendar on their Mac, those events are automatically available via EventKit with zero additional configuration or network calls from the app.
 
 Manual start/stop is always available regardless of calendar connection.
 
@@ -554,137 +640,276 @@ Manual start/stop is always available regardless of calendar connection.
 └──────────────────────────────────────────────────────────┘
 ```
 
-### 8.3 Calendar Sources
+### 8.3 Calendar Source
 
-| Source | Integration Method | Data Accessed |
-|---|---|---|
-| **Apple Calendar** | EventKit framework (native) | Event title, start/end time, participants, notes, recurrence |
-| **Google Calendar** | Google Calendar API via OAuth 2.0 | Same as above. **Note**: This is the only feature that makes any network call — and it is strictly optional. |
+| Source | Integration Method | Data Accessed | Network? |
+|---|---|---|---|
+| **Apple Calendar** | EventKit framework (native, on-device) | Event title, start/end time, participants, notes, recurrence | **None** — fully local |
 
-Google Calendar OAuth tokens are stored in the macOS Keychain.
+EventKit reads from the local macOS calendar store. If the user has Google Calendar, Outlook, or any other calendar synced to their Mac's Calendar app, those events are accessible to EventKit automatically — no additional APIs or OAuth flows needed from the app.
 
 ### 8.4 Functional Requirements
 
 | ID | Requirement | Priority |
 |---|---|---|
 | CI-01 | Manual start/stop recording via menu bar (always available, no calendar needed) | P0 |
-| CI-02 | Connect to Apple Calendar via EventKit | P1 |
-| CI-03 | Connect to Google Calendar via OAuth 2.0 | P2 |
-| CI-04 | Show macOS notification when a calendar meeting is about to start with "Start Recording" / "Skip" actions | P1 |
-| CI-05 | Auto-populate note title and participants from calendar event | P1 |
-| CI-06 | Auto-stop recording when calendar event ends + audio silence detected (configurable) | P2 |
-| CI-07 | Post-meeting notification: "Notes ready for [Meeting Title]" — click to open | P1 |
-| CI-08 | Allow user to set default template per recurring meeting | P2 |
-| CI-09 | Show upcoming meetings in the menu bar dropdown | P1 |
+| CI-02 | Connect to Apple Calendar via EventKit (fully local, no network) | P1 |
+| CI-03 | Show macOS notification when a calendar meeting is about to start with "Start Recording" / "Skip" actions | P1 |
+| CI-04 | Auto-populate note title and participants from calendar event | P1 |
+| CI-05 | Auto-stop recording when calendar event ends + audio silence detected (configurable) | P2 |
+| CI-06 | Post-meeting notification: "Notes ready for [Meeting Title]" — click to open | P1 |
+| CI-07 | Allow user to set default template per recurring meeting | P2 |
+| CI-08 | Show upcoming meetings in the menu bar dropdown | P1 |
+| CI-09 | Detect ad-hoc calls (microphone becomes active outside a scheduled meeting) and offer to start recording | P2 |
 
 ---
 
-## 9. System Architecture
+## 9. Core Feature: Settings & Preferences
 
-### 9.1 High-Level Architecture
+### 9.1 Overview
+
+A comprehensive settings panel accessible from the menu bar, modeled on Granola's preferences. All settings are stored locally in macOS UserDefaults / plist. No account or login required.
+
+### 9.2 Settings Categories
+
+#### 9.2.1 General
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Launch at login** | Toggle | Off | Start the app automatically when macOS boots |
+| **Show in menu bar** | Toggle | On | Display the app icon in the macOS menu bar |
+| **Show in Dock** | Toggle | Off | Show/hide the app icon in the Dock |
+| **Meeting notifications** | Toggle | On | Show notifications before scheduled meetings |
+| **Notification lead time** | Dropdown | 1 minute | How early to notify before a meeting starts (1 min, 2 min, 5 min) |
+| **Post-meeting notification** | Toggle | On | Notify when AI-enhanced notes are ready |
+| **Default note view** | Dropdown | Enhanced Notes | What to show after a meeting: Enhanced Notes, Raw Transcript, or Side-by-Side |
+
+#### 9.2.2 Audio
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Audio source** | Multi-select | System audio + Microphone | Which audio inputs to capture: system audio, microphone, or both |
+| **Microphone selection** | Dropdown | System default | Choose which microphone to use (built-in, AirPods, external USB, etc.) |
+| **Save audio recordings** | Toggle | Off | Optionally save raw audio files locally for later re-processing |
+| **Audio format** | Dropdown | M4A | File format for saved audio (M4A, WAV) |
+| **Silence detection** | Toggle | On | Auto-pause capture when audio is silent |
+| **Silence threshold** | Slider | 60 seconds | How long silence must last before auto-pausing |
+| **Audio level indicator** | Toggle | On | Show real-time audio levels in the menu bar during recording |
+
+#### 9.2.3 Transcription
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **STT provider** | Dropdown | Whisper.cpp (built-in) | Select the speech-to-text engine |
+| **Model** | Dropdown | base.en | Select the transcription model for the active provider |
+| **Transcription mode** | Dropdown | Real-time streaming | Real-time streaming or post-meeting batch |
+| **Language** | Dropdown | English | Primary transcription language |
+| **Auto-detect language** | Toggle | Off | Automatically detect and switch language mid-meeting (multilingual models only) |
+| **Custom vocabulary** | Text list | Empty | Add company-specific terms, names, acronyms, and jargon to improve transcription accuracy. One term per line. |
+| **Hardware acceleration** | Dropdown | Auto | Core ML (Neural Engine), Metal (GPU), or CPU-only. Auto selects the fastest available. |
+| **Add third-party provider** | Button | — | Configure a custom local STT endpoint (name, localhost URL, API format) |
+| **Manage models** | Button | — | Download, delete, and switch between available models |
+
+#### 9.2.4 AI Enhancement
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **AI provider** | Dropdown | Ollama | Select the AI backend for note enhancement and chat |
+| **Model** | Dropdown | llama3.1:8b | Select the LLM for the active provider |
+| **Auto-enhance after meeting** | Toggle | On | Automatically run AI enhancement when a recording ends |
+| **Enhancement style** | Dropdown | Balanced | Concise (shorter, just key points), Balanced (default), Detailed (comprehensive expansion) |
+| **Include action items** | Toggle | On | Always extract and append action items section |
+| **Show AI additions** | Toggle | On | Display AI-generated content in the enhanced notes (toggle off to see only your typed notes) |
+| **Context window size** | Number | Auto | Override the model's context window size (auto-detected by default) |
+| **Add third-party provider** | Button | — | Configure a custom local AI endpoint (name, localhost URL, model ID, optional API key) |
+
+#### 9.2.5 Templates & Recipes
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Default template** | Dropdown | Default Meeting Notes | Template used when no specific template is selected |
+| **Auto-select template** | Toggle | Off | Automatically pick a template based on calendar event title keywords (e.g., "1:1" → 1:1 template, "standup" → Standup template) |
+| **Template directory** | Path | `~/Library/.../templates/` | Where custom templates are stored |
+| **Recipe directory** | Path | `~/Library/.../recipes/` | Where custom recipes are stored |
+| **Open templates folder** | Button | — | Open the templates directory in Finder for editing |
+| **Open recipes folder** | Button | — | Open the recipes directory in Finder for editing |
+
+#### 9.2.6 Calendar
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Calendar integration** | Toggle | Off | Connect to Apple Calendar via EventKit |
+| **Calendars to watch** | Multi-select | All | Select which calendars to monitor for meetings |
+| **Minimum attendees** | Number | 2 | Only notify for meetings with at least N attendees |
+| **Ignore all-day events** | Toggle | On | Don't treat all-day calendar events as meetings |
+| **Auto-detect ad-hoc calls** | Toggle | Off | Detect when mic activates outside scheduled meetings and offer to record |
+
+#### 9.2.7 Storage & Data
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Data directory** | Path | `~/Library/.../WhisprAI/` | Where all app data is stored |
+| **Storage usage** | Display | — | Show total disk usage: database, audio files, models |
+| **Export all notes** | Button | — | Bulk export all meetings as Markdown / JSON |
+| **Clear all data** | Button (destructive) | — | Delete all meetings, transcripts, and notes (with confirmation) |
+| **Backup data** | Button | — | Copy the entire data directory to a user-chosen location |
+
+#### 9.2.8 Appearance
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Theme** | Dropdown | System | Light, Dark, or follow macOS system setting |
+| **Font size** | Slider | Medium | Note and transcript text size |
+| **Transcript font** | Dropdown | Monospace | Font style for raw transcript view |
+| **Note editor font** | Dropdown | System (SF Pro) | Font style for the note editing view |
+
+#### 9.2.9 Keyboard Shortcuts
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| **Start/stop recording** | Hotkey | `⌘⇧R` | Global hotkey to toggle recording |
+| **Open notepad** | Hotkey | `⌘⇧N` | Global hotkey to open/focus the notepad window |
+| **New meeting** | Hotkey | `⌘N` | Start a new empty meeting note |
+| **Search** | Hotkey | `⌘⇧F` | Open the global search panel |
+| **Toggle transcript** | Hotkey | `⌘T` | Show/hide the raw transcript in the note view |
+
+### 9.3 Functional Requirements
+
+| ID | Requirement | Priority |
+|---|---|---|
+| SE-01 | Settings panel accessible from menu bar icon → Preferences | P0 |
+| SE-02 | All settings stored locally in UserDefaults / plist (no account needed) | P0 |
+| SE-03 | Audio source and microphone selection with live preview | P0 |
+| SE-04 | STT provider selection with model management (download, delete, switch) | P0 |
+| SE-05 | AI provider selection with model picker and endpoint configuration | P0 |
+| SE-06 | Custom vocabulary editor (add/remove terms) | P1 |
+| SE-07 | Template and recipe directory management | P1 |
+| SE-08 | Calendar integration configuration (which calendars, minimum attendees) | P1 |
+| SE-09 | Configurable keyboard shortcuts for all primary actions | P1 |
+| SE-10 | Storage usage display and data management (export, backup, clear) | P1 |
+| SE-11 | Theme and font customization | P2 |
+| SE-12 | First-launch setup wizard: permissions → STT provider → AI provider → optional calendar | P0 |
+
+---
+
+## 10. System Architecture
+
+### 10.1 High-Level Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                    macOS App (Swift/SwiftUI)         │
-│                                                     │
-│  ┌─────────────┐  ┌──────────────┐  ┌───────────┐  │
-│  │  Menu Bar   │  │  Notepad     │  │  Settings  │  │
-│  │  Controller │  │  Window      │  │  Window    │  │
-│  └──────┬──────┘  └──────┬───────┘  └───────────┘  │
-│         │                │                          │
-│  ┌──────▼────────────────▼──────────────────────┐   │
-│  │           Core Services Layer                │   │
-│  │                                              │   │
-│  │  ┌──────────────┐  ┌─────────────────────┐   │   │
-│  │  │ Audio Capture │  │ Calendar Manager    │   │   │
-│  │  │ Service       │  │ (EventKit/GCal)     │   │   │
-│  │  └──────┬───────┘  └─────────────────────┘   │   │
-│  │         │                                    │   │
-│  │  ┌──────▼───────┐  ┌─────────────────────┐   │   │
-│  │  │ Whisper.cpp  │  │ Ollama Client       │   │   │
-│  │  │ Transcriber  │  │ (HTTP localhost)     │   │   │
-│  │  └──────┬───────┘  └──────────┬──────────┘   │   │
-│  │         │                     │              │   │
-│  │  ┌──────▼─────────────────────▼──────────┐   │   │
-│  │  │         SQLite Data Store             │   │   │
-│  │  │  (meetings, transcripts, notes, FTS)  │   │   │
-│  │  └──────────────────────────────────────┘   │   │
-│  └──────────────────────────────────────────────┘   │
-│                                                     │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│                     macOS App (Swift/SwiftUI)             │
+│                                                          │
+│  ┌─────────────┐  ┌──────────────┐  ┌───────────────┐   │
+│  │  Menu Bar   │  │  Notepad     │  │  Settings     │   │
+│  │  Controller │  │  Window      │  │  Window       │   │
+│  └──────┬──────┘  └──────┬───────┘  └───────────────┘   │
+│         │                │                               │
+│  ┌──────▼────────────────▼───────────────────────────┐   │
+│  │              Core Services Layer                  │   │
+│  │                                                   │   │
+│  │  ┌──────────────┐  ┌──────────────────────────┐   │   │
+│  │  │ Audio Capture │  │ Calendar Manager         │   │   │
+│  │  │ Service       │  │ (EventKit — local only)  │   │   │
+│  │  └──────┬───────┘  └──────────────────────────┘   │   │
+│  │         │                                         │   │
+│  │  ┌──────▼────────────────┐ ┌──────────────────┐   │   │
+│  │  │  STT Provider         │ │ AI Provider      │   │   │
+│  │  │  Protocol             │ │ Protocol         │   │   │
+│  │  │  ┌─────────────────┐  │ │ ┌──────────────┐ │   │   │
+│  │  │  │ Whisper.cpp     │  │ │ │ Ollama       │ │   │   │
+│  │  │  │ (default)       │  │ │ │ (default)    │ │   │   │
+│  │  │  ├─────────────────┤  │ │ ├──────────────┤ │   │   │
+│  │  │  │ MLX Whisper     │  │ │ │ LM Studio    │ │   │   │
+│  │  │  ├─────────────────┤  │ │ ├──────────────┤ │   │   │
+│  │  │  │ Faster Whisper  │  │ │ │ llama.cpp    │ │   │   │
+│  │  │  ├─────────────────┤  │ │ ├──────────────┤ │   │   │
+│  │  │  │ Custom (HTTP)   │  │ │ │ Custom (HTTP)│ │   │   │
+│  │  │  └─────────────────┘  │ │ └──────────────┘ │   │   │
+│  │  └───────────────────────┘ └──────────────────┘   │   │
+│  │         │                          │              │   │
+│  │  ┌──────▼──────────────────────────▼──────────┐   │   │
+│  │  │           SQLite Data Store                │   │   │
+│  │  │  (meetings, transcripts, notes, FTS)       │   │   │
+│  │  └────────────────────────────────────────────┘   │   │
+│  └───────────────────────────────────────────────────┘   │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
          │                              │
          ▼                              ▼
   ┌──────────────┐              ┌──────────────┐
-  │ whisper.cpp  │              │   Ollama     │
-  │ (embedded    │              │ (localhost   │
-  │  C library)  │              │   :11434)    │
+  │ STT Engine   │              │ LLM Server   │
+  │ (whisper.cpp │              │ (Ollama,     │
+  │  or custom)  │              │  LM Studio,  │
+  │              │              │  or custom)  │
   └──────────────┘              └──────────────┘
 
-  ─── ALL LOCAL. NO OUTBOUND NETWORK ───
-  (Exception: optional Google Calendar OAuth)
+  ─── ALL LOCAL. ZERO OUTBOUND NETWORK. ───
 ```
 
-### 9.2 Data Flow — Recording a Meeting
+### 10.2 Data Flow — Recording a Meeting
 
 ```
 Microphone ──┐
-             ├──► Audio Mixer ──► Whisper.cpp ──► Transcript Segments
-System Audio ─┘        │                               │
-                       │                               ▼
-                       ▼                        SQLite (segments)
-                 Optional: save                        │
-                 audio to disk                         │
-                                                       │
-                                    User Notes ────────┤
-                                                       │
-                                                       ▼
-                                               Ollama Enhancement
-                                                       │
-                                                       ▼
-                                              Enhanced Notes (Markdown)
-                                                       │
-                                                       ▼
-                                                SQLite (final)
+             ├──► Audio Mixer ──► STT Provider ──► Transcript Segments
+System Audio ─┘        │         (Whisper.cpp       │
+                       │          or custom)         ▼
+                       ▼                      SQLite (segments)
+                 Optional: save                      │
+                 audio to disk                       │
+                                                     │
+                                  User Notes ────────┤
+                                                     │
+                                                     ▼
+                                             AI Provider
+                                             (Ollama or custom)
+                                                     │
+                                                     ▼
+                                            Enhanced Notes (Markdown)
+                                                     │
+                                                     ▼
+                                              SQLite (final)
 ```
 
-### 9.3 Network Policy
+### 10.3 Network Policy
 
 | Connection | Allowed? | Purpose |
 |---|---|---|
-| `localhost:11434` (Ollama) | Yes | AI enhancement and chat |
-| Google Calendar API | Optional | Calendar sync only (user must explicitly enable) |
-| Apple Calendar (EventKit) | Local | On-device calendar access, no network |
-| Everything else | **Blocked** | No telemetry, no analytics, no cloud sync, no updates check |
+| `localhost:*` (STT provider) | Yes | Speech-to-text (Whisper.cpp is in-process; others use localhost HTTP) |
+| `localhost:*` (AI provider) | Yes | AI enhancement and chat (Ollama, LM Studio, etc.) |
+| Apple Calendar (EventKit) | Local | On-device calendar access via macOS framework — no network |
+| Everything else | **Blocked** | No telemetry, no analytics, no cloud sync, no updates check, no external APIs |
 
-The app makes **zero outbound network requests** by default. Google Calendar is the only optional exception, and it only syncs calendar event metadata (titles, times, participants) — never meeting content.
+The app makes **zero outbound network requests**. Period. All connections are to `localhost` or in-process. Even calendar access is a local macOS framework call.
 
-### 9.4 Process Management
+### 10.4 Process Management
 
 | Process | Lifecycle |
 |---|---|
-| **Whisper.cpp** | Embedded as a C library within the app binary. Runs in-process on a background thread. No separate process to manage. |
-| **Ollama** | External process managed by the user. The app checks `localhost:11434/api/tags` on launch to verify availability. If down, shows a non-blocking warning with a "Start Ollama" button (launches Ollama.app). |
+| **Whisper.cpp** (default STT) | Embedded as a C library within the app binary. Runs in-process on a background thread. No separate process to manage. |
+| **Custom STT providers** | External processes managed by the user. The app checks the configured localhost endpoint on launch. If down, shows a non-blocking warning. |
+| **Ollama** (default AI) | External process managed by the user. The app checks `localhost:11434/api/tags` on launch to verify availability. If down, shows a non-blocking warning with a "Start Ollama" button (launches Ollama.app). |
+| **Custom AI providers** | External processes managed by the user. The app checks the configured localhost endpoint on launch. If down, shows a non-blocking warning. |
 
 ---
 
-## 10. Technical Requirements
+## 11. Technical Requirements
 
-### 10.1 Development Stack
+### 11.1 Development Stack
 
 | Component | Technology |
 |---|---|
 | **Language** | Swift 5.9+ |
 | **UI Framework** | SwiftUI (macOS 14+) |
 | **Audio Capture** | ScreenCaptureKit (system audio), AVAudioEngine (microphone) |
-| **Speech-to-Text** | whisper.cpp (C library, Swift bridging header) |
-| **AI / LLM** | Ollama HTTP API (`localhost:11434`) |
-| **Database** | SQLite with FTS5 (via swift-sqlite or GRDB.swift) |
-| **Calendar** | EventKit (Apple Calendar), Google Calendar REST API |
-| **Keychain** | macOS Keychain Services (for Google OAuth tokens) |
+| **Speech-to-Text** | Pluggable `STTProvider` protocol. Default: whisper.cpp (C library, Swift bridging header) |
+| **AI / LLM** | Pluggable `AIProvider` protocol. Default: Ollama HTTP API (`localhost:11434`). Supports any OpenAI-compatible localhost endpoint. |
+| **Database** | SQLite with FTS5 (via GRDB.swift) |
+| **Calendar** | EventKit (Apple Calendar — fully local) |
 | **Notifications** | UserNotifications framework |
 | **Build System** | Xcode 15+ / Swift Package Manager |
 
-### 10.2 Minimum System Requirements
+### 11.2 Minimum System Requirements
 
 | Requirement | Minimum | Recommended |
 |---|---|---|
@@ -692,49 +917,49 @@ The app makes **zero outbound network requests** by default. Google Calendar is 
 | **Chip** | Apple M1 | Apple M2 Pro or later |
 | **RAM** | 8 GB | 16 GB+ |
 | **Disk** | 2 GB free (app + base model) | 10 GB+ (for larger models + audio storage) |
-| **Ollama** | Installed and running | Latest version |
+| **AI backend** | At least one local LLM server (Ollama, LM Studio, etc.) installed and running | Ollama (latest version) |
 
-### 10.3 App Distribution
+### 11.3 App Distribution
 
 | Method | Description |
 |---|---|
 | **Primary** | Direct `.app` bundle download (notarized and signed with a Developer ID) |
-| **Alternative** | Homebrew cask (`brew install --cask localnote`) |
-| **Not planned** | Mac App Store (sandboxing restrictions conflict with ScreenCaptureKit and Ollama access) |
+| **Alternative** | Homebrew cask (`brew install --cask whispr-ai`) |
+| **Not planned** | Mac App Store (sandboxing restrictions conflict with ScreenCaptureKit and localhost access) |
 
-### 10.4 Entitlements & Permissions
+### 11.4 Entitlements & Permissions
 
 ```xml
 <key>com.apple.security.device.audio-input</key>        <!-- Microphone -->
 <true/>
 <key>com.apple.security.screen-capture</key>             <!-- System audio via ScreenCaptureKit -->
 <true/>
-<key>com.apple.security.personal-information.calendars</key> <!-- EventKit -->
+<key>com.apple.security.personal-information.calendars</key> <!-- EventKit (local calendar) -->
 <true/>
-<key>com.apple.security.network.client</key>             <!-- localhost Ollama + optional Google Cal -->
+<key>com.apple.security.network.client</key>             <!-- localhost only: STT + AI providers -->
 <true/>
 ```
 
 ---
 
-## 11. Known Limitations & Future Considerations
+## 12. Known Limitations & Future Considerations
 
-### 11.1 Current Limitations
+### 12.1 Current Limitations
 
 | Limitation | Detail | Mitigation |
 |---|---|---|
 | **No multi-speaker diarization among remote participants** | System audio captures all remote voices as one stream. Cannot distinguish "Speaker A" from "Speaker B" among remote participants. | 2-way split (you vs. others) is reliable. Full diarization could be added later via pyannote.audio or whisper-diarize. |
-| **Ollama must be running separately** | The app does not bundle or auto-start Ollama. User must install and run it. | First-launch onboarding checks for Ollama and provides install instructions. "Start Ollama" button in the app. |
+| **AI backend must be running separately** | The app does not bundle or auto-start Ollama / LM Studio / etc. User must install and run their preferred AI backend. | First-launch onboarding checks for AI backend and provides install instructions. "Start Ollama" button in the app for the default provider. |
 | **Transcription quality depends on hardware** | Real-time transcription with `large-v3` model may be too slow on M1 MacBook Air with 8GB RAM. | Auto-recommend model size based on detected hardware. Allow fallback to post-meeting batch mode. |
 | **No mobile app** | macOS only. No iOS/Android companion. | Out of scope — single-user, single-machine by design. |
-| **No cloud backup** | All data is local-only. If the MacBook is lost, data is gone. | User is responsible for backing up `~/Library/Application Support/LocalNote/` via Time Machine or other backup. |
-| **Google Calendar requires network** | This is the one optional feature that connects to the internet. | Clearly disclosed during setup. Apple Calendar works fully offline. Google Calendar is opt-in only. |
+| **No cloud backup** | All data is local-only. If the MacBook is lost, data is gone. | User is responsible for backing up `~/Library/Application Support/WhisprAI/` via Time Machine or other backup. Settings → Storage → Backup provides a one-click local backup. |
+| **No external integrations** | No Slack, Notion, CRM, or cloud service integrations. Export to Markdown/PDF is the only way to get notes out. | By design — keeps the app fully local. User can copy/paste or export notes manually. |
 
-### 11.2 Future Considerations (Out of Scope for v1)
+### 12.2 Future Considerations (Out of Scope for v1)
 
 | Feature | Description |
 |---|---|
-| **Semantic search** | Use Ollama's embedding models to enable "search by meaning" across all meetings |
+| **Semantic search** | Use local embedding models to enable "search by meaning" across all meetings |
 | **Multi-speaker diarization** | Integrate a local diarization model to distinguish individual remote speakers |
 | **Auto-record phone calls** | Capture audio from phone calls via iPhone Mirroring or Continuity |
 | **Local backup/export** | Automated local backup to a user-specified directory or encrypted archive |
@@ -748,14 +973,18 @@ The app makes **zero outbound network requests** by default. Google Calendar is 
 
 | Term | Definition |
 |---|---|
-| **Whisper.cpp** | A C/C++ port of OpenAI's Whisper speech-to-text model, optimized for local/edge deployment |
-| **Ollama** | A local LLM runtime for macOS/Linux that serves models via a localhost HTTP API |
+| **Whisper.cpp** | A C/C++ port of OpenAI's Whisper speech-to-text model, optimized for local/edge deployment. Default STT provider. |
+| **Ollama** | A local LLM runtime for macOS/Linux that serves models via a localhost HTTP API. Default AI provider. |
+| **LM Studio** | A desktop application for running local LLMs with an OpenAI-compatible API. Compatible AI provider. |
+| **STT Provider** | Any speech-to-text engine conforming to the `STTProvider` protocol — either embedded or via localhost HTTP. |
+| **AI Provider** | Any LLM backend conforming to the `AIProvider` protocol — typically via OpenAI-compatible localhost HTTP API. |
 | **ScreenCaptureKit** | macOS framework (13+) that allows capturing screen content and system audio |
-| **EventKit** | macOS/iOS framework for accessing calendar and reminder data |
+| **EventKit** | macOS/iOS framework for accessing calendar and reminder data (fully local, no network) |
 | **FTS5** | SQLite's full-text search extension, enabling fast keyword search across text columns |
 | **Diarization** | The process of identifying and separating individual speakers in an audio recording |
 | **Recipe** | A reusable prompt workflow that performs a specific task on meeting content |
 | **Template** | A structured format definition that controls how AI-enhanced notes are organized |
+| **Custom Vocabulary** | User-defined list of domain-specific terms, acronyms, and names that improve transcription accuracy |
 
 ---
 
@@ -773,3 +1002,7 @@ The app makes **zero outbound network requests** by default. Google Calendar is 
 | US-08 | User | Know that none of my meeting data leaves my laptop | I can use this in confidential settings without worry |
 | US-09 | User | Create my own note templates | I can match the format my team expects |
 | US-10 | User | Export my meeting notes as Markdown | I can share them via email or paste into other tools |
+| US-11 | User | Switch from Whisper.cpp to a faster STT engine | I can optimize for my specific hardware and accuracy needs |
+| US-12 | User | Use LM Studio instead of Ollama for AI enhancement | I can use whichever local LLM runtime I prefer |
+| US-13 | User | Add my company's jargon to a custom vocabulary list | The transcription correctly captures domain-specific terms |
+| US-14 | User | Configure all settings without creating any account | I have full control with zero cloud dependency |
